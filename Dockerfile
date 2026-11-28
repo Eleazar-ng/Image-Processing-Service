@@ -30,6 +30,10 @@ RUN pnpm install --frozen-lockfile --prod
 # --- runtime: minimal image; run as API or worker ----------------------------
 FROM node:${NODE_VERSION}-slim AS runtime
 ENV NODE_ENV=production
+# Text watermarks are drawn with system fonts, which a slim image does not have.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

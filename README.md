@@ -156,6 +156,61 @@ Authentication) can use the same operations on every user's images under
 `/api/v1/admin/images`, with `?ownerId=` and `?includeDeleted=true` filters on the
 list. Each successful admin action is written to the log as an `audit` event.
 
+### Transforming images
+
+A transformation produces a *variant*: a new file derived from your original, which
+stays untouched. Send the operations you want; they always run in a fixed order
+(crop, rotate, flip, mirror, resize, grayscale or sepia, blur, sharpen, watermark),
+whatever order you list them in, and each can appear once.
+
+```bash
+# Resize to 300 px wide, convert to WebP at quality 80
+curl -X POST http://localhost:3000/api/v1/images/<id>/transform \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"operations":[{"type":"resize","width":300}],"output":{"format":"webp","quality":80}}'
+
+# Crop, rotate, grayscale, and add a watermark
+curl -X POST http://localhost:3000/api/v1/images/<id>/transform \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"operations":[
+        {"type":"crop","left":0,"top":0,"width":800,"height":600},
+        {"type":"rotate","degrees":90},
+        {"type":"grayscale"},
+        {"type":"watermark","text":"© me","position":"southeast"}]}'
+
+# The result, a list of an image's variants, and deleting one
+curl -H "authorization: Bearer $TOKEN" http://localhost:3000/api/v1/variants/<variantId>
+curl -H "authorization: Bearer $TOKEN" http://localhost:3000/api/v1/variants/<variantId>/file -o result
+curl -H "authorization: Bearer $TOKEN" "http://localhost:3000/api/v1/images/<id>/variants?limit=20"
+curl -X DELETE -H "authorization: Bearer $TOKEN" http://localhost:3000/api/v1/variants/<variantId>
+```
+
+| Operation   | Options                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| `crop`      | `left`, `top`, `width`, `height` (inside the displayed image)                                      |
+| `rotate`    | `degrees` (clockwise; other than multiples of 90 fills the corners with `background`)             |
+| `flip`      | none (top to bottom)                                                                               |
+| `mirror`    | none (left to right)                                                                               |
+| `resize`    | `width`, `height`, `fit` (`inside` default, `outside`, `cover`, `contain`, `fill`), `position`, `withoutEnlargement` |
+| `grayscale` | none (cannot be combined with `sepia`)                                                             |
+| `sepia`     | none                                                                                               |
+| `blur`      | `sigma` (0.3 to 50, default 2)                                                                     |
+| `sharpen`   | `sigma` (0.3 to 10, default 1)                                                                     |
+| `watermark` | `text` (up to 100 characters), `position`, `size` (% of width), `opacity`, `color`                 |
+
+`output` takes `format` (`jpeg`, `png`, `webp`, `avif`, `gif`, `tiff`; the original's
+format by default), `quality` (JPEG, WebP, AVIF, TIFF) or `compressionLevel` (PNG).
+`background` (`#rrggbb`) fills transparency when converting to JPEG.
+
+- **Answers:** `201` new variant, `200` an identical one already exists, `202` an
+  identical request is still running (poll `GET /variants/<id>`). A repeat request
+  never reprocesses.
+- **Limits:** at most 8000 px per side and 50 megapixels in the result; 50 variants
+  per image; `503` with `Retry-After` when the server is busy.
+- **Errors:** `400 INVALID_TRANSFORMATION`, `422 CROP_OUT_OF_BOUNDS`,
+  `422 OUTPUT_TOO_LARGE`, `422 TRANSFORMATION_FAILED`, `422 VARIANT_LIMIT_REACHED`,
+  `409 VARIANT_NOT_READY`, `404 VARIANT_NOT_FOUND`.
+
 ## Database workflow
 
 The Prisma client is generated code and is not committed. Run `pnpm db:generate`
@@ -211,6 +266,7 @@ src/
   storage/             S3-compatible storage service (R2 and emulators)
   images/              Upload, listing, retrieval, delete, and admin routes
   audit/               Audit events for admin actions
+  transformations/     Operation schemas, normalization, planner, Sharp engine, variants
   auth/                Registration, login, tokens, guards, decorators
   users/               User lookup and creation
   prisma/              PrismaService and PrismaModule
@@ -223,7 +279,7 @@ test/
 docs/                  Decision log, architecture, roadmap
 ```
 
-## Endpoints (Stage 5)
+## Endpoints (Stage 6)
 
 | Method | Path                    | Auth   | Description                                      |
 | ------ | ----------------------- | ------ | ------------------------------------------------ |
@@ -239,6 +295,11 @@ docs/                  Decision log, architecture, roadmap
 | GET    | `/api/v1/images/:id`    | Bearer | Metadata of one of your images                   |
 | GET    | `/api/v1/images/:id/file` | Bearer | The original (`?download=true` for attachment) |
 | DELETE | `/api/v1/images/:id`    | Bearer | Delete one of your images (soft delete)          |
+| POST   | `/api/v1/images/:id/transform` | Bearer | Transform an image (201, 200, or 202)     |
+| GET    | `/api/v1/images/:id/variants` | Bearer | List an image's variants (cursor-paginated) |
+| GET    | `/api/v1/variants/:id`  | Bearer | A variant: status, transformation, result        |
+| GET    | `/api/v1/variants/:id/file` | Bearer | The result (`?download=true` for attachment)  |
+| DELETE | `/api/v1/variants/:id`  | Bearer | Delete a variant and its file                    |
 | GET    | `/api/v1/admin/images`  | Admin  | List all images (`ownerId`, `includeDeleted`)    |
 | GET    | `/api/v1/admin/images/:id` | Admin | Any image, including deleted ones              |
 | GET    | `/api/v1/admin/images/:id/file` | Admin | Any original (`?download=true` supported) |
@@ -248,6 +309,10 @@ Errors use RFC 9457 `application/problem+json` with a stable `errorCode`.
 
 ## Notes
 
+- Text watermarks are drawn with system fonts. The Docker image installs DejaVu; on a
+  machine without any fonts, text may not render (the watermark tests will say so).
+- `TRANSFORM_CONCURRENCY` (default: CPU count) and `TRANSFORM_WAIT_MS` (default 10000)
+  limit how many transformations run at once and how long a request waits for a slot.
 - Compose and the e2e tests use the `chrislusf/seaweedfs:latest` image; pin a tested
   version once you have one.
 - Commits must follow Conventional Commits (enforced by commitlint through a Husky hook).

@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { z } from 'zod';
 
 export const LOG_LEVELS = [
@@ -46,6 +47,20 @@ export const envSchema = z.object({
   STORAGE_SECRET_ACCESS_KEY: z.string().min(1),
   // Path-style addressing works with R2 and with local emulators.
   STORAGE_FORCE_PATH_STYLE: z.stringbool().default(true),
+  // How many transformations may run at once, and how long a request waits for
+  // a free slot before getting 503 (D-092). Stage 7's queue replaces the wait.
+  TRANSFORM_CONCURRENCY: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(64)
+    .default(Math.max(1, availableParallelism())),
+  TRANSFORM_WAIT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(120_000)
+    .default(10_000),
   DATABASE_URL: z
     .string()
     .regex(

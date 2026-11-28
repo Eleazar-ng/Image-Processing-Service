@@ -12,5 +12,6 @@ import { ImagesService } from './images.service.js';
   imports: [PrismaModule, StorageModule, AuditModule],
   controllers: [ImagesController, AdminImagesController],
   providers: [ImagesService, AdminImagesService, ImageFileService],
+  exports: [ImagesService, ImageFileService],
 })
 export class ImagesModule {}

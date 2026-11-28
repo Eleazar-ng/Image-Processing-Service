@@ -40,17 +40,21 @@ No queue is involved: the request completes inline.
 3. **Delete:** one conditional update sets `deletedAt`; the stored object stays until the cleanup job.
 4. **Admin:** the same operations across all users, behind the `ADMIN` role, with deleted images reviewable and each action audited.
 
-### Transform (D-009, D-016, D-030)
+### Transform (D-009, D-016, D-030, D-087 to D-097)
 
-1. Client sends `POST /images/:id/transform` with the operations.
-2. The API checks ownership, validates the DTO (class-validator), then validates the operations with the Zod schema (D-019).
-3. A deterministic cache key is computed from the source image and the normalized operations.
-4. **Cache hit:** an existing completed variant is returned.
-5. **Cache miss:** a `PENDING` variant record is created. The routing rule decides:
-   - **Inline:** processed immediately and returned.
-   - **Queued:** a BullMQ job is created and the client receives the variant ID to poll.
-6. The worker (or inline path) reads the original from R2, auto-orients, runs the Sharp pipeline, strips metadata, stores the result in R2, and updates the variant record to `COMPLETED` or `FAILED`.
-7. A short-lived Redis lock prevents two identical concurrent requests from doing the same work.
+Stage 6 runs everything inline. The queued path described in step 6 arrives in Stage 7.
+
+1. The client sends `POST /api/v1/images/:id/transform` with `operations`, an optional `output`, and an optional `background`. The body is validated with Zod (unknown keys and repeated operations are rejected).
+2. The caller's undeleted image is looked up (a miss is `404`).
+3. The request is **normalized** into its canonical form: operations in the fixed order (crop, rotate, flip, mirror, resize, grayscale or sepia, blur, sharpen, watermark), defaults filled, colors lowercased, no-op rotations dropped, the original's format kept unless another is named. Contradictory combinations are `400 INVALID_TRANSFORMATION`.
+4. The request is **planned** against the displayed size: crop bounds, rotation growth, and the exact resize target are worked out, so a crop outside the image or a too-large result is rejected (`422`) before any pixels are touched.
+5. The **cache key** (SHA-256 of pipeline version, image ID, and canonical transformation) is looked up. A `COMPLETED` variant answers `200`; one still `PROCESSING` answers `202` with a `Location`.
+6. Otherwise a slot is taken from the concurrency limiter (`503 TRANSFORM_BUSY` with `Retry-After` if none frees up), and the request **claims** the work atomically: it creates the variant (`PROCESSING`), or takes over a `FAILED` one or one abandoned for over 5 minutes. A cap of 50 variants per image applies to new ones.
+7. The original is read from storage and the **engine** runs one Sharp pass: auto-orient, crop, flips, rotation, resize, color filters, watermark, encode. Metadata is dropped.
+8. The result is stored under `users/{userId}/variants/{variantId}.{ext}` and the variant becomes `COMPLETED` (`201`). A processing error leaves it `FAILED` (`422`); a storage error leaves it `FAILED` (`500`). The next identical request retries.
+9. If the variant was deleted while it was being produced, the new output is removed and the request answers `404`.
+
+A short-lived Redis lock for duplicate requests is replaced here by the unique cache key and the atomic claim; Redis arrives in Stage 8.
 
 ### Authentication (D-012, D-013)
 
@@ -100,10 +104,11 @@ All other routes require an access token unless explicitly public. Health probes
 Another user's, unknown, and deleted images all answer `404 IMAGE_NOT_FOUND` (D-080).
 
 ### Transformations (owner-scoped)
-- `POST /images/:id/transform`
-- `GET /images/:id/variants`
-- `GET /variants/:variantId`: status and metadata
-- `GET /variants/:variantId/file`
+- `POST /images/:id/transform`: `201` new variant, `200` existing, `202` still running (poll the variant)
+- `GET /images/:id/variants`: cursor-paginated, newest first
+- `GET /variants/:variantId`: status, the canonical transformation, and the result
+- `GET /variants/:variantId/file`: the result; ETag and `304`; `?download=true`; `409` until completed
+- `DELETE /variants/:variantId`: hard delete of the record and its file (`204`, then `404`)
 
 ### Admin (role `ADMIN`, D-031)
 - `GET /admin/images`: all images, filters `ownerId` and `includeDeleted`

@@ -1,5 +1,5 @@
 import { sanitizeFilename } from './filename.js';
-import { extensionForMimeType } from './inspect-image.js';
+import { extensionForMimeType } from './image-formats.js';
 
 // Image extensions people use, mapped to the canonical one we store.
 const KNOWN_IMAGE_EXTENSIONS: Record<string, string> = {

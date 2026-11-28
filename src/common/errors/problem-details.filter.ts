@@ -45,6 +45,14 @@ export class ProblemDetailsFilter implements ExceptionFilter {
 
     const { httpAdapter } = this.httpAdapterHost;
     httpAdapter.setHeader(reply, 'content-type', PROBLEM_CONTENT_TYPE);
+
+    // Errors that are worth retrying say how long to wait.
+    const retryAfterSeconds = (
+      exception as { retryAfterSeconds?: unknown } | null
+    )?.retryAfterSeconds;
+    if (typeof retryAfterSeconds === 'number') {
+      httpAdapter.setHeader(reply, 'retry-after', String(retryAfterSeconds));
+    }
     httpAdapter.reply(reply, problem, problem.status);
   }
 

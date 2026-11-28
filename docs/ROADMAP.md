@@ -11,8 +11,8 @@ Sub-stages are proposed where a stage is large. The roadmap is a proposal that c
 | 2 | Database foundation | Complete |
 | 3 | Authentication and roles | Complete |
 | 4 | Storage and upload | Complete |
-| 5 | Retrieval, listing, and admin | In review |
-| 6 | Transformation engine | Not started |
+| 5 | Retrieval, listing, and admin | Complete |
+| 6 | Transformation engine | In review |
 | 7 | Async processing | Not started |
 | 8 | Caching and rate limiting | Not started |
 | 9 | Hardening | Not started |
@@ -72,12 +72,14 @@ Stack, infrastructure, and behavior decisions; architecture; data model; API sur
 
 ## Stage 6: Transformation engine
 
-- Operation schemas (Zod) and Sharp pipeline
+- Operation schemas (Zod), normalization into one canonical form, and a planner that works out the result size
+- Sharp engine: crop, rotate, flip, mirror, resize, grayscale, sepia, blur, sharpen, text watermark, six output formats with quality and compression
 - Auto-orient and metadata stripping
-- Deterministic cache key and variant records
-- Inline execution path with concurrency cap
-- `POST /images/:id/transform` and variant endpoints
-- Decide: initial transformation set and ordering (resize, crop, rotate, flip, mirror, watermark, compress, format change, filters)
+- Deterministic cache key and variant records; 201, 200, and 202 answers
+- Inline execution with a concurrency cap (`503` with `Retry-After` when busy), failed and abandoned variants retried, a cap of 50 variants per image
+- `POST /images/:id/transform`, `GET /images/:id/variants`, `GET /variants/:id`, `GET /variants/:id/file`, `DELETE /variants/:id`
+- Fonts in the Dockerfile for the text watermark
+- Unit tests with pixel-level checks and e2e tests for every operation, caching, recovery, and deletion
 
 ## Stage 7: Async processing
 
