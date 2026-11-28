@@ -157,6 +157,26 @@ Approved on 2026-11-18 by accepting the recommendations as a group, plus a reque
 | D-085 | **The list takes only `limit` and `cursor`** (admin adds `ownerId` and `includeDeleted`). No filtering or sort options. | Filter by type or filename | Accepted | 2026-11-18 |
 | D-086 | **Error codes:** `404 IMAGE_NOT_FOUND`, `400 INVALID_CURSOR`; query and parameter validation errors reuse the Problem Details `errors` array. | | Accepted | 2026-11-18 |
 
+## 5g. Stage 6 decisions (transformation engine)
+
+Approved on 2026-11-20 by accepting the recommendations as a group, plus a delete route for variants.
+
+| ID | Decision | Alternatives considered | Status | Date |
+|---|---|---|---|---|
+| D-087 | **Canonical operation order**, each operation at most once: crop, rotate, flip, mirror, resize, grayscale or sepia, blur, sharpen, watermark, then output. Operations may be sent in any order; the request is normalized to this order. (With one of each type there are at most 10 operations, so the 12-operation ceiling is a safety net.) It runs as one Sharp pass. Sharp always flips before it rotates, but a request means "rotate, then flip". Reflecting reverses a rotation, so rotating by A and then flipping once is executed as flipping and then rotating by -A; with both flips (a half turn) the angle is unchanged. Pixel-level tests pin the intended results. | Honor request order with re-encoding between steps | Accepted | 2026-11-20 |
+| D-088 | **Operations:** `crop` (an explicit region in displayed coordinates), `rotate` (any angle, clockwise; non-multiples of 90 fill with the background; a full turn is a no-op), `flip` (vertical), `mirror` (horizontal), `resize` (fits `cover`, `contain`, `fill`, `inside` (default), `outside`; `position`; `withoutEnlargement` only for `inside` and `outside`; `inside` and `outside` are resolved to exact dimensions by the planner), `grayscale`, `sepia` (combining the two is rejected), `blur` (sigma 0.3 to 50, default 2), `sharpen` (sigma 0.3 to 10, default 1), `watermark`. Unknown keys are rejected. | | Accepted | 2026-11-20 |
+| D-089 | **Output and compression** are one `output` object: `format` (all six accepted formats; the original's format by default), `quality` 1 to 100 for JPEG, WebP, AVIF, and TIFF (defaults 80, 80, 50, 80), `compressionLevel` 0 to 9 for PNG (default 6). A setting that does not apply to the format is a 400. JPEG output fills transparency with `background` (default white); `background` also fills angled rotations and `contain` padding (default transparent). Orientation is applied, metadata is dropped (D-029), animated inputs give a static first frame (D-027). | A separate "compress" operation | Accepted | 2026-11-20 |
+| D-090 | **Cache key:** SHA-256 of the pipeline version, the image ID, and the canonical transformation (keys sorted, defaults filled, colors lowercased). Requests that mean the same thing share one variant. Changing what an operation produces means bumping `PIPELINE_VERSION`. | | Accepted | 2026-11-20 |
+| D-091 | **Limits**, checked by the planner before any pixels are touched: a crop must fit inside the displayed image (`422 CROP_OUT_OF_BOUNDS`); the result may be at most 8000 pixels per side and 50 megapixels, including the growth of an angled rotation (`422 OUTPUT_TOO_LARGE`); watermark text up to 100 characters, no control characters. | | Accepted | 2026-11-20 |
+| D-092 | **Concurrency until the queue exists:** `TRANSFORM_CONCURRENCY` (default: CPU count, 1 to 64) transformations run at once; others wait up to `TRANSFORM_WAIT_MS` (default 10000) and are then refused with `503 TRANSFORM_BUSY` and a `Retry-After`. A slot is taken before any record is written, so a refused request leaves nothing behind. Stage 7 sends the overflow to the queue instead (D-030). | Unbounded concurrency | Accepted | 2026-11-20 |
+| D-093 | **Status codes:** `201` for a new variant, `200` for an existing one, `202` while an identical request is still running (with a `Location`; the client polls `GET /variants/:id`). Responses carry `transformation` (what was asked, canonical form) and `result` (what was produced, null until `COMPLETED`). | | Accepted | 2026-11-20 |
+| D-094 | **Failures and abandoned work:** a `FAILED` variant is retried on the same record by the next identical request; one `PROCESSING` for more than 5 minutes is treated as abandoned and retried too. The take-over is a conditional update, so only one request wins. `createdAt` doubles as "when this attempt started" and is reset on a retry (no schema change). A processing error is `422 TRANSFORMATION_FAILED`; a storage failure is a `500` and leaves the variant `FAILED`; a missing original is a `404`. | A background reaper (Stage 7) | Accepted | 2026-11-20 |
+| D-095 | **Cap of 50 variants per image** (`422 VARIANT_LIMIT_REACHED`) until rate limiting arrives in Stage 8. It applies to new variants only; existing ones are still served, and deleting one frees a slot. | Rely on Stage 8 | Accepted | 2026-11-20 |
+| D-096 | **Watermark: text only.** `text` (up to 100 characters), `position` (nine gravities, default `southeast`), `size` (percent of image width, default 5), `opacity` (default 0.5), `color` (default white). Only the text box is rendered as a small SVG and composited, so memory stays low; an image too small to hold it is left unmarked. Text needs system fonts, so the Dockerfile installs `fontconfig` and DejaVu. When color filters are also requested they finish first and the watermark is composited onto the raw result, so it keeps its own color. | Text and image overlays | Accepted | 2026-11-20 |
+| D-097 | **Endpoints:** `POST /api/v1/images/:id/transform`, `GET /images/:id/variants` (cursor-paginated, newest first), `GET /variants/:id`, `GET /variants/:id/file` (ETag from the cache key, `304`, `?download=true`; `409 VARIANT_NOT_READY` until `COMPLETED`; the download name is the original's name with the variant's extension), and **`DELETE /variants/:id`** (requested addition). Deleting is a hard delete: the record first, then the stored file; a transformation still running for it notices, removes its own output, and its request answers `404 VARIANT_NOT_FOUND`. Variants of deleted or other users' images answer 404. | Soft-deleting variants | Accepted | 2026-11-20 |
+| D-098 | **No schema change.** Ownership is checked through the image; the ETag is the cache key; the `operations` column holds the canonical transformation. The engine is an injectable provider so tests can slow it down or make it fail. | A migration for new columns | Accepted | 2026-11-20 |
+| D-099 | **Deferred:** retrieval in other formats through `GET` query parameters (D-017) waits until the queue and rate limits exist, because on-demand transformation is the main abuse surface; admin routes for variants wait for a need. | Build them now | Accepted | 2026-11-20 |
+
 ## 6. Deferred and backlog items
 
 - GET-style on-the-fly transformations (D-017, later phase)
@@ -167,7 +187,6 @@ Approved on 2026-11-18 by accepting the recommendations as a group, plus a reque
 - HEIC/HEIF input support (D-026)
 - Animated GIF/WebP support (D-027)
 - Optional "keep metadata" flag for derived images (D-029)
-- Optional GIF and TIFF as output formats
 - Deployment target and infrastructure (D-024)
 - Security headers (Helmet) and CORS policy
 - Trusted-proxy setting for client IP detection (needed with rate limiting, Stage 8)
@@ -179,7 +198,12 @@ Approved on 2026-11-18 by accepting the recommendations as a group, plus a reque
 - List filters (by type, filename search) and sort options (D-085)
 - Redirect to presigned storage URLs, once a CDN is in place (D-077)
 - Range requests for file downloads (not needed at 10 MiB)
-- Retrieval in other formats (`GET` with transformation parameters, after Stage 6, D-017)
+- Retrieval in other formats through `GET` query parameters (after Stages 7 and 8, D-099, D-017)
+- Image watermarks (an overlay taken from a second owned image; needs access checks and its checksum in the cache key, D-096)
+- More filters: brightness, saturation, tint, negate
+- Admin routes for variants (D-099)
+- A reaper for variants stuck in PROCESSING that does not wait for the next identical request (Stage 7 queue, D-094)
+- Removing variant files together with their image in the Stage 7 cleanup job (D-097)
 - Absolute session lifetime cap (refresh tokens currently slide for as long as they are used, D-056)
 - `WWW-Authenticate: Bearer` header on 401 responses
 - Response serialization schemas (`StandardSchemaSerializerInterceptor`) as an extra guard against leaking fields
@@ -197,5 +221,6 @@ Approved on 2026-11-18 by accepting the recommendations as a group, plus a reque
 - Confirm on first run that `StandardSchemaValidationPipe` errors surface as the Problem Details `errors` array (the filter accepts `errors`, `issues`, or an array `message`; see D-064)
 - Exact rate-limit values per tier (Stage 8)
 - Retention period before soft-deleted images are cleaned up (Stage 7)
-- Final inline-versus-queue thresholds (Stages 6 and 7)
-- Initial set and ordering of transformations to implement (Stage 6)
+- Final inline-versus-queue thresholds (Stage 7)
+- Verify text watermarks render on your machine and in the container: they need system fonts (the Dockerfile installs DejaVu, D-096)
+- Pin tested versions of `sharp` (and confirm AVIF, GIF, and TIFF encoding in its prebuilt binaries)

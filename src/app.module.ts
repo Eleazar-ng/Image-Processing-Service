@@ -6,6 +6,7 @@ import { AppConfigModule } from './config/app-config.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { HealthModule } from './health/health.module.js';
 import { ImagesModule } from './images/images.module.js';
+import { TransformationsModule } from './transformations/transformations.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -16,6 +17,7 @@ import { AppService } from './app.service.js';
     AuthModule,
     HealthModule,
     ImagesModule,
+    TransformationsModule,
   ],
   controllers: [AppController],
   providers: [

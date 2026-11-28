@@ -87,7 +87,7 @@ describe('Image upload (e2e)', () => {
   const upload = (
     file: Buffer,
     options: { filename?: string; contentType?: string; field?: string } = {},
-    accessToken: string | undefined = token,
+    accessToken: string | null = token,
   ) => {
     const { payload, headers } = buildMultipart([
       {
@@ -110,7 +110,7 @@ describe('Image upload (e2e)', () => {
 
   describe('POST /images', () => {
     it('requires authentication', async () => {
-      const res = await upload(await blank().jpeg().toBuffer(), {}, '');
+      const res = await upload(await blank().jpeg().toBuffer(), {}, null);
 
       expect(res.statusCode).toBe(401);
       expect(res.headers['content-type']).toContain(PROBLEM_JSON);
@@ -201,10 +201,7 @@ describe('Image upload (e2e)', () => {
     });
 
     it('reports dimensions as displayed when EXIF rotates the image', async () => {
-      const file = await blank()
-        .jpeg()
-        .withMetadata({ orientation: 6 })
-        .toBuffer();
+      const file = await blank().jpeg().withMetadata({ orientation: 6 }).toBuffer();
 
       const body = (await upload(file)).json<ImageBody>();
 
@@ -286,10 +283,7 @@ describe('Image upload (e2e)', () => {
         '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>',
       );
 
-      const res = await upload(svg, {
-        filename: 'logo.svg',
-        contentType: 'image/svg+xml',
-      });
+      const res = await upload(svg, { filename: 'logo.svg', contentType: 'image/svg+xml' });
 
       expect(res.statusCode).toBe(415);
       expect(res.json<Problem>().errorCode).toBe('UNSUPPORTED_IMAGE_FORMAT');
@@ -318,9 +312,7 @@ describe('Image upload (e2e)', () => {
         .png()
         .toBuffer();
 
-      const res = await upload(
-        noisy.subarray(0, Math.floor(noisy.length * 0.6)),
-      );
+      const res = await upload(noisy.subarray(0, Math.floor(noisy.length * 0.6)));
 
       expect(res.statusCode).toBe(422);
       expect(res.json<Problem>().errorCode).toBe('INVALID_IMAGE');
@@ -339,10 +331,7 @@ describe('Image upload (e2e)', () => {
         method: 'POST',
         url: '/api/v1/images',
         payload: await blank().png().toBuffer(),
-        headers: {
-          'content-type': 'image/png',
-          authorization: `Bearer ${token}`,
-        },
+        headers: { 'content-type': 'image/png', authorization: `Bearer ${token}` },
       });
 
       expect(res.statusCode).toBe(415);

@@ -2,7 +2,7 @@ import {
   buildContentDisposition,
   downloadFilename,
 } from './download-filename.js';
-import { extensionForMimeType } from './inspect-image.js';
+import { extensionForMimeType } from './image-formats.js';
 
 describe('extensionForMimeType', () => {
   it('maps accepted types to their extension', () => {

@@ -1,6 +1,7 @@
+import { availableParallelism } from 'node:os';
 import { envSchema } from './env.schema.js';
 
-const DATABASE_URL = 'postgresql://user:pass@localhost:5430/db?schema=public';
+const DATABASE_URL = 'postgresql://user:pass@localhost:5432/db?schema=public';
 const JWT_ACCESS_SECRET = 'a-secret-that-is-at-least-32-characters-long';
 const storage = {
   STORAGE_ENDPOINT: 'http://localhost:8333',
@@ -24,8 +25,32 @@ describe('envSchema', () => {
       ...storage,
       STORAGE_REGION: 'auto',
       STORAGE_FORCE_PATH_STYLE: true,
+      TRANSFORM_CONCURRENCY: Math.max(1, availableParallelism()),
+      TRANSFORM_WAIT_MS: 10_000,
       DATABASE_URL,
     });
+  });
+
+  it('validates the transformation limits', () => {
+    const env = envSchema.parse({
+      ...required,
+      TRANSFORM_CONCURRENCY: '2',
+      TRANSFORM_WAIT_MS: '500',
+    });
+
+    expect(env.TRANSFORM_CONCURRENCY).toBe(2);
+    expect(env.TRANSFORM_WAIT_MS).toBe(500);
+    for (const bad of [
+      { TRANSFORM_CONCURRENCY: '0' },
+      { TRANSFORM_CONCURRENCY: '65' },
+      { TRANSFORM_WAIT_MS: '50' },
+      { TRANSFORM_WAIT_MS: '999999' },
+    ]) {
+      expect(
+        envSchema.safeParse({ ...required, ...bad }).success,
+        JSON.stringify(bad),
+      ).toBe(false);
+    }
   });
 
   it('requires every mandatory variable', () => {
